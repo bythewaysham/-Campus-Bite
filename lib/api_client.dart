@@ -64,7 +64,7 @@ class HttpCampusBiteApi implements CampusBiteApi {
         ..headers.addAll(headers);
       if (body != null) request.body = jsonEncode(body);
       final streamed = await _client.send(request).timeout(
-        const Duration(seconds: 15),
+        const Duration(seconds: 60),
       );
       return await http.Response.fromStream(streamed);
     } on TimeoutException {
