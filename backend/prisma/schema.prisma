@@ -1,0 +1,344 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Campus {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slug      String    @unique @db.VarChar(100)
+  name      String    @db.VarChar(160)
+  timezone  String    @default("Asia/Kolkata") @db.VarChar(80)
+  isActive  Boolean   @default(true) @map("is_active")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  canteens  Canteen[]
+  users     User[]
+
+  @@map("campuses")
+}
+
+model User {
+  id                  String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                String               @db.VarChar(80)
+  email               String               @db.VarChar(254)
+  campusId            String               @map("campus_id") @db.Uuid
+  passwordHash        String               @map("password_hash")
+  role                String               @default("STUDENT") @db.VarChar(24)
+  studentId           String?              @map("student_id") @db.VarChar(80)
+  collegeName         String?              @map("college_name") @db.VarChar(160)
+  department          String?              @db.VarChar(120)
+  course              String?              @db.VarChar(120)
+  year                Int?
+  phone               String?              @db.VarChar(24)
+  profileImageUrl     String?              @map("profile_image_url") @db.Text
+  isActive            Boolean              @default(true) @map("is_active")
+  tokenVersion        Int                  @default(0) @map("token_version")
+  deletedAt           DateTime?            @map("deleted_at") @db.Timestamptz(6)
+  createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime             @default(now()) @map("updated_at") @db.Timestamptz(6)
+  orders              CampusOrder[]
+  campus              Campus               @relation(fields: [campusId], references: [id], onDelete: Restrict)
+  refreshTokens       RefreshToken[]
+  passwordResetTokens PasswordResetToken[]
+  cart                Cart?
+  deviceTokens        DeviceToken[]
+  notifications       Notification[]
+  staffCanteens       CanteenStaff[]
+  statusChanges       OrderStatusHistory[] @relation("StatusChangedBy")
+  adminLogs           AdminLog[]           @relation("AdminActor")
+
+  @@index([role, isActive])
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash") @db.Char(64)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt, expiresAt])
+  @@map("refresh_tokens")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash") @db.Char(64)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("password_reset_tokens")
+}
+
+model Canteen {
+  id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campusId       String         @map("campus_id") @db.Uuid
+  slug           String         @unique @db.VarChar(100)
+  name           String         @unique @db.VarChar(120)
+  shortName      String         @map("short_name") @db.VarChar(80)
+  subtitle       String         @db.VarChar(160)
+  location       String         @db.VarChar(120)
+  emoji          String         @db.VarChar(12)
+  wait           String         @db.VarChar(40)
+  rating         Decimal        @db.Decimal(2, 1)
+  paymentMethods String[]       @default([]) @map("payment_methods")
+  isActive       Boolean        @default(true) @map("is_active")
+  opensAt        String?        @map("opens_at") @db.VarChar(5)
+  closesAt       String?        @map("closes_at") @db.VarChar(5)
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  campus         Campus         @relation(fields: [campusId], references: [id], onDelete: Restrict)
+  menuItems      MenuItem[]
+  categories     Category[]
+  orders         CampusOrder[]
+  pickupSlots    PickupSlot[]
+  staff          CanteenStaff[]
+  carts          Cart[]
+
+  @@index([campusId, isActive])
+  @@map("canteens")
+}
+
+model CanteenStaff {
+  userId    String   @map("user_id") @db.Uuid
+  canteenId String   @map("canteen_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  canteen   Canteen  @relation(fields: [canteenId], references: [id], onDelete: Cascade)
+
+  @@id([userId, canteenId])
+  @@index([canteenId])
+  @@map("canteen_staff")
+}
+
+model Category {
+  id        String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  canteenId String     @map("canteen_id") @db.Uuid
+  name      String     @db.VarChar(60)
+  slug      String     @db.VarChar(80)
+  isActive  Boolean    @default(true) @map("is_active")
+  createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  canteen   Canteen    @relation(fields: [canteenId], references: [id], onDelete: Cascade)
+  products  MenuItem[]
+
+  @@unique([canteenId, slug])
+  @@index([canteenId, isActive])
+  @@map("categories")
+}
+
+model MenuItem {
+  id             String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  canteenId      String      @map("canteen_id") @db.Uuid
+  categoryId     String?     @map("category_id") @db.Uuid
+  slug           String      @db.VarChar(120)
+  name           String      @db.VarChar(120)
+  description    String      @db.VarChar(240)
+  pricePaise     Int         @map("price_paise")
+  category       String      @db.VarChar(40)
+  imageUrl       String?     @map("image_url") @db.Text
+  prepMinutes    Int         @default(10) @map("prep_minutes")
+  stockQuantity  Int?        @map("stock_quantity")
+  isPopular      Boolean     @default(false) @map("is_popular")
+  isAvailable    Boolean     @default(true) @map("is_available")
+  archivedAt     DateTime?   @map("archived_at") @db.Timestamptz(6)
+  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime    @default(now()) @map("updated_at") @db.Timestamptz(6)
+  canteen        Canteen     @relation(fields: [canteenId], references: [id], onDelete: Cascade)
+  categoryRecord Category?   @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  orderItems     OrderItem[]
+  cartItems      CartItem[]
+
+  @@unique([canteenId, slug])
+  @@unique([canteenId, name])
+  @@index([canteenId, isAvailable, archivedAt])
+  @@index([categoryId, isAvailable])
+  @@map("menu_items")
+}
+
+model Cart {
+  id        String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String     @unique @map("user_id") @db.Uuid
+  canteenId String?    @map("canteen_id") @db.Uuid
+  updatedAt DateTime   @default(now()) @map("updated_at") @db.Timestamptz(6)
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  canteen   Canteen?   @relation(fields: [canteenId], references: [id], onDelete: SetNull)
+  items     CartItem[]
+
+  @@map("carts")
+}
+
+model CartItem {
+  cartId     String   @map("cart_id") @db.Uuid
+  menuItemId String   @map("menu_item_id") @db.Uuid
+  quantity   Int
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  cart       Cart     @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  menuItem   MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+
+  @@id([cartId, menuItemId])
+  @@map("cart_items")
+}
+
+model PickupSlot {
+  id        String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  canteenId String        @map("canteen_id") @db.Uuid
+  startsAt  DateTime      @map("starts_at") @db.Timestamptz(6)
+  endsAt    DateTime      @map("ends_at") @db.Timestamptz(6)
+  capacity  Int
+  booked    Int           @default(0)
+  isOpen    Boolean       @default(true) @map("is_open")
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  canteen   Canteen       @relation(fields: [canteenId], references: [id], onDelete: Cascade)
+  orders    CampusOrder[]
+
+  @@index([canteenId, isOpen, startsAt])
+  @@map("pickup_slots")
+}
+
+model CampusOrder {
+  id                 String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderNumber        String               @unique(map: "orders_order_number_unique_idx") @map("order_number") @db.VarChar(24)
+  userId             String               @map("user_id") @db.Uuid
+  canteenId          String               @map("canteen_id") @db.Uuid
+  pickupSlotId       String?              @map("pickup_slot_id") @db.Uuid
+  idempotencyKey     String?              @map("idempotency_key") @db.VarChar(128)
+  idempotencyHash    String?              @map("idempotency_hash") @db.Char(64)
+  status             String               @default("placed") @db.VarChar(24)
+  rejectionReason    String?              @map("rejection_reason") @db.VarChar(240)
+  cancellationReason String?              @map("cancellation_reason") @db.VarChar(240)
+  totalPaise         Int                  @map("total_paise")
+  pickupAt           DateTime             @map("pickup_at") @db.Timestamptz(6)
+  paymentMethod      String               @map("payment_method") @db.VarChar(24)
+  paymentStatus      String               @default("pending") @map("payment_status") @db.VarChar(24)
+  createdAt          DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime             @default(now()) @map("updated_at") @db.Timestamptz(6)
+  user               User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
+  canteen            Canteen              @relation(fields: [canteenId], references: [id], onDelete: Restrict)
+  pickupSlot         PickupSlot?          @relation(fields: [pickupSlotId], references: [id], onDelete: SetNull)
+  items              OrderItem[]
+  statusHistory      OrderStatusHistory[]
+  payments           Payment[]
+  notifications      Notification[]
+
+  @@unique([userId, idempotencyKey], map: "orders_user_idempotency_unique_idx")
+  @@index([userId, createdAt(sort: Desc)], map: "orders_user_created_idx")
+  @@index([canteenId, status, createdAt], map: "orders_canteen_status_idx")
+  @@index([pickupSlotId, status])
+  @@map("orders")
+}
+
+model OrderItem {
+  id             String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId        String      @map("order_id") @db.Uuid
+  menuItemId     String?     @map("menu_item_id") @db.Uuid
+  itemName       String      @map("item_name") @db.VarChar(120)
+  unitPricePaise Int         @map("unit_price_paise")
+  quantity       Int
+  lineTotalPaise Int         @map("line_total_paise")
+  order          CampusOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItem       MenuItem?   @relation(fields: [menuItemId], references: [id], onDelete: SetNull)
+
+  @@map("order_items")
+}
+
+model OrderStatusHistory {
+  id          String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId     String      @map("order_id") @db.Uuid
+  changedById String?     @map("changed_by_id") @db.Uuid
+  fromStatus  String?     @map("from_status") @db.VarChar(24)
+  toStatus    String      @map("to_status") @db.VarChar(24)
+  note        String?     @db.VarChar(240)
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  order       CampusOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  changedBy   User?       @relation("StatusChangedBy", fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([orderId, createdAt])
+  @@map("order_status_history")
+}
+
+model Payment {
+  id                String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId           String      @unique @map("order_id") @db.Uuid
+  provider          String      @db.VarChar(24)
+  providerOrderId   String?     @unique @map("provider_order_id") @db.VarChar(120)
+  providerPaymentId String?     @unique @map("provider_payment_id") @db.VarChar(120)
+  amountPaise       Int         @map("amount_paise")
+  currency          String      @default("INR") @db.Char(3)
+  status            String      @default("pending") @db.VarChar(24)
+  failureReason     String?     @map("failure_reason") @db.VarChar(240)
+  createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime    @default(now()) @map("updated_at") @db.Timestamptz(6)
+  order             CampusOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@index([orderId, createdAt])
+  @@map("payments")
+}
+
+model PaymentWebhookEvent {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  provider    String   @db.VarChar(24)
+  eventId     String   @map("event_id") @db.VarChar(160)
+  eventType   String   @map("event_type") @db.VarChar(100)
+  processedAt DateTime @default(now()) @map("processed_at") @db.Timestamptz(6)
+
+  @@unique([provider, eventId])
+  @@map("payment_webhook_events")
+}
+
+model Notification {
+  id        String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String       @map("user_id") @db.Uuid
+  orderId   String?      @map("order_id") @db.Uuid
+  type      String       @db.VarChar(40)
+  title     String       @db.VarChar(160)
+  body      String       @db.VarChar(500)
+  readAt    DateTime?    @map("read_at") @db.Timestamptz(6)
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order     CampusOrder? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+model DeviceToken {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  token     String   @unique @db.Text
+  platform  String   @db.VarChar(24)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("device_tokens")
+}
+
+model AdminLog {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actorId    String?  @map("actor_id") @db.Uuid
+  action     String   @db.VarChar(100)
+  entityType String   @map("entity_type") @db.VarChar(80)
+  entityId   String?  @map("entity_id") @db.VarChar(80)
+  metadata   Json     @default("{}")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  actor      User?    @relation("AdminActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt(sort: Desc)])
+  @@map("admin_logs")
+}
+
+model SystemSetting {
+  key       String   @id @db.VarChar(100)
+  value     Json
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("system_settings")
+}
