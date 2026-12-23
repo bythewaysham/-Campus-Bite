@@ -12,6 +12,7 @@
     "test": "vitest run",
     "db:local:start": "node scripts/local-postgres.js start",
     "db:local:stop": "node scripts/local-postgres.js stop",
+    "bootstrap:owner": "node scripts/bootstrap-owner.js",
     "prisma:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "db:dev": "prisma migrate dev",

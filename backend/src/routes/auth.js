@@ -1,23 +1,28 @@
-import { createHash, randomBytes } from 'node:crypto';
-import { Router } from 'express';
-import bcrypt from 'bcryptjs';
-import { z } from 'zod';
-import { prisma } from '../db.js';
-import { createTokenPair, hashToken, requireAuth } from '../auth.js';
-import { HttpError } from '../errors.js';
-import { sendPasswordResetEmail } from '../services/mail.js';
-import { logger } from '../logger.js';
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { Router } from "express";
+import bcrypt from "bcryptjs";
+import { z } from "zod";
+import { prisma } from "../db.js";
+import { createTokenPair, hashToken, requireAuth } from "../auth.js";
+import { HttpError } from "../errors.js";
+import { sendPasswordResetEmail } from "../services/mail.js";
+import { logger } from "../logger.js";
+import { config } from "../config.js";
 
 export const authRouter = Router();
 
 const passwordSchema = z.string().min(8).max(72);
-const emailSchema = z.string().trim().email().max(254)
+const emailSchema = z
+  .string()
+  .trim()
+  .email()
+  .max(254)
   .transform((email) => email.toLowerCase());
 const registrationSchema = z.object({
   name: z.string().trim().min(1).max(80),
   email: emailSchema,
   password: passwordSchema,
-  campusSlug: z.string().trim().min(1).max(100).default('main-campus'),
+  campusSlug: z.string().trim().min(1).max(100).default("main-campus"),
   studentId: z.string().trim().min(1).max(80).optional(),
   collegeName: z.string().trim().min(1).max(160).optional(),
   department: z.string().trim().max(120).optional(),
@@ -25,12 +30,24 @@ const registrationSchema = z.object({
   year: z.number().int().min(1).max(12).optional(),
   phone: z.string().trim().max(24).optional(),
 });
-const credentialsSchema = z.object({ email: emailSchema, password: passwordSchema });
+const credentialsSchema = z.object({
+  email: emailSchema,
+  password: passwordSchema,
+});
 const resetRequestSchema = z.object({ email: emailSchema });
-const resetSchema = z.object({ token: z.string().min(32).max(200), password: passwordSchema });
+const resetSchema = z.object({
+  token: z.string().min(32).max(200),
+  password: passwordSchema,
+});
 const changePasswordSchema = z.object({
   currentPassword: passwordSchema,
   newPassword: passwordSchema,
+});
+const ownerSetupSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  email: emailSchema,
+  password: passwordSchema,
+  campusSlug: z.string().trim().min(1).max(100).default("main-campus"),
 });
 
 const publicUser = (user) => ({
@@ -48,10 +65,11 @@ const publicUser = (user) => ({
   profileImageUrl: user.profileImageUrl,
 });
 
-const tokenDigest = (token) => createHash('sha256').update(token).digest('hex');
-const genericResetMessage = 'If an account exists for this email, password reset instructions will be sent.';
+const tokenDigest = (token) => createHash("sha256").update(token).digest("hex");
+const genericResetMessage =
+  "If an account exists for this email, password reset instructions will be sent.";
 
-authRouter.post('/register', async (request, response) => {
+authRouter.post("/register", async (request, response) => {
   const input = registrationSchema.parse(request.body);
   const passwordHash = await bcrypt.hash(input.password, 12);
   try {
@@ -61,7 +79,11 @@ authRouter.post('/register', async (request, response) => {
         select: { id: true },
       });
       if (!campus) {
-        throw new HttpError(400, 'CAMPUS_NOT_FOUND', 'Choose an available campus.');
+        throw new HttpError(
+          400,
+          "CAMPUS_NOT_FOUND",
+          "Choose an available campus.",
+        );
       }
       const user = await transaction.user.create({
         data: {
@@ -75,7 +97,7 @@ authRouter.post('/register', async (request, response) => {
           course: input.course,
           year: input.year,
           phone: input.phone,
-          role: 'STUDENT',
+          role: "STUDENT",
         },
       });
       const tokens = await createTokenPair(user, transaction);
@@ -83,34 +105,132 @@ authRouter.post('/register', async (request, response) => {
     });
     return response.status(201).json({
       success: true,
-      message: 'Student account created.',
+      message: "Student account created.",
       user: publicUser(result.user),
       token: result.tokens.accessToken,
       refreshToken: result.tokens.refreshToken,
       expiresAt: result.tokens.expiresAt,
     });
   } catch (error) {
-    if (error?.code === 'P2002' || error?.code === '23505') {
-      throw new HttpError(409, 'EMAIL_OR_STUDENT_ID_IN_USE', 'An account with these details already exists.');
+    if (error?.code === "P2002" || error?.code === "23505") {
+      throw new HttpError(
+        409,
+        "EMAIL_OR_STUDENT_ID_IN_USE",
+        "An account with these details already exists.",
+      );
     }
     throw error;
   }
 });
 
-authRouter.post('/login', async (request, response) => {
+authRouter.post("/bootstrap-owner", async (request, response) => {
+  if (!config.OWNER_BOOTSTRAP_KEY) {
+    throw new HttpError(
+      503,
+      "OWNER_BOOTSTRAP_DISABLED",
+      "First-owner setup is disabled. Configure the private server setup key.",
+    );
+  }
+  const providedKey = Buffer.from(request.get("x-owner-bootstrap-key") ?? "");
+  const configuredKey = Buffer.from(config.OWNER_BOOTSTRAP_KEY);
+  if (
+    providedKey.length !== configuredKey.length ||
+    !timingSafeEqual(providedKey, configuredKey)
+  ) {
+    throw new HttpError(
+      403,
+      "INVALID_OWNER_BOOTSTRAP_KEY",
+      "The private owner setup key is invalid.",
+    );
+  }
+  const input = ownerSetupSchema.parse(request.body);
+  const passwordHash = await bcrypt.hash(input.password, 12);
+  try {
+    const result = await prisma.$transaction(async (transaction) => {
+      await transaction.$queryRaw`SELECT TRUE AS locked FROM (SELECT pg_advisory_xact_lock(726105411)) AS owner_bootstrap_lock`;
+      const ownerCount = await transaction.user.count({
+        where: { role: "SUPER_ADMIN", deletedAt: null },
+      });
+      if (ownerCount > 0) {
+        throw new HttpError(
+          409,
+          "OWNER_ALREADY_EXISTS",
+          "An owner account already exists. Use the Owner/Admin sign-in page.",
+        );
+      }
+      const existingUser = await transaction.user.findFirst({
+        where: { email: input.email },
+        select: { id: true },
+      });
+      if (existingUser) {
+        throw new HttpError(
+          409,
+          "EMAIL_IN_USE",
+          "An account with this email already exists.",
+        );
+      }
+      const campus = await transaction.campus.findUnique({
+        where: { slug: input.campusSlug },
+        select: { id: true },
+      });
+      if (!campus) {
+        throw new HttpError(
+          400,
+          "CAMPUS_NOT_FOUND",
+          "The CampusBite campus is not initialized.",
+        );
+      }
+      const user = await transaction.user.create({
+        data: {
+          name: input.name,
+          email: input.email,
+          campusId: campus.id,
+          passwordHash,
+          role: "SUPER_ADMIN",
+        },
+      });
+      const tokens = await createTokenPair(user, transaction);
+      return { user, tokens };
+    });
+    return response.status(201).json({
+      success: true,
+      message: "Owner account created.",
+      user: publicUser(result.user),
+      token: result.tokens.accessToken,
+      refreshToken: result.tokens.refreshToken,
+      expiresAt: result.tokens.expiresAt,
+    });
+  } catch (error) {
+    if (error?.code === "P2002" || error?.code === "23505") {
+      throw new HttpError(
+        409,
+        "EMAIL_IN_USE",
+        "An account with this email already exists.",
+      );
+    }
+    throw error;
+  }
+});
+
+authRouter.post("/login", async (request, response) => {
   const input = credentialsSchema.parse(request.body);
   const user = await prisma.user.findFirst({
     where: { email: input.email, deletedAt: null },
   });
-  const passwordMatches = user && await bcrypt.compare(input.password, user.passwordHash);
+  const passwordMatches =
+    user && (await bcrypt.compare(input.password, user.passwordHash));
   if (!passwordMatches || !user.isActive) {
-    throw new HttpError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect.');
+    throw new HttpError(
+      401,
+      "INVALID_CREDENTIALS",
+      "Email or password is incorrect.",
+    );
   }
 
   const tokens = await createTokenPair(user);
   return response.json({
     success: true,
-    message: 'Signed in.',
+    message: "Signed in.",
     user: publicUser(user),
     token: tokens.accessToken,
     refreshToken: tokens.refreshToken,
@@ -118,31 +238,50 @@ authRouter.post('/login', async (request, response) => {
   });
 });
 
-authRouter.post('/refresh', async (request, response) => {
-  const { refreshToken } = z.object({ refreshToken: z.string().min(32).max(200) }).parse(request.body);
+authRouter.post("/refresh", async (request, response) => {
+  const { refreshToken } = z
+    .object({ refreshToken: z.string().min(32).max(200) })
+    .parse(request.body);
   const digest = hashToken(refreshToken);
   const result = await prisma.$transaction(async (transaction) => {
     const savedToken = await transaction.refreshToken.findUnique({
       where: { tokenHash: digest },
       include: { user: true },
     });
-    if (!savedToken || savedToken.revokedAt || savedToken.expiresAt <= new Date() ||
-      !savedToken.user.isActive || savedToken.user.deletedAt) {
-      throw new HttpError(401, 'INVALID_REFRESH_TOKEN', 'Your session has expired. Sign in again.');
+    if (
+      !savedToken ||
+      savedToken.revokedAt ||
+      savedToken.expiresAt <= new Date() ||
+      !savedToken.user.isActive ||
+      savedToken.user.deletedAt
+    ) {
+      throw new HttpError(
+        401,
+        "INVALID_REFRESH_TOKEN",
+        "Your session has expired. Sign in again.",
+      );
     }
     const revoked = await transaction.refreshToken.updateMany({
-      where: { id: savedToken.id, revokedAt: null, expiresAt: { gt: new Date() } },
+      where: {
+        id: savedToken.id,
+        revokedAt: null,
+        expiresAt: { gt: new Date() },
+      },
       data: { revokedAt: new Date() },
     });
     if (revoked.count !== 1) {
-      throw new HttpError(401, 'REFRESH_TOKEN_REUSED', 'This session has already been refreshed.');
+      throw new HttpError(
+        401,
+        "REFRESH_TOKEN_REUSED",
+        "This session has already been refreshed.",
+      );
     }
     const tokens = await createTokenPair(savedToken.user, transaction);
     return { user: savedToken.user, tokens };
   });
   return response.json({
     success: true,
-    message: 'Session refreshed.',
+    message: "Session refreshed.",
     user: publicUser(result.user),
     token: result.tokens.accessToken,
     refreshToken: result.tokens.refreshToken,
@@ -150,8 +289,10 @@ authRouter.post('/refresh', async (request, response) => {
   });
 });
 
-authRouter.post('/logout', requireAuth, async (request, response) => {
-  const parsed = z.object({ refreshToken: z.string().min(32).max(200).optional() }).safeParse(request.body ?? {});
+authRouter.post("/logout", requireAuth, async (request, response) => {
+  const parsed = z
+    .object({ refreshToken: z.string().min(32).max(200).optional() })
+    .safeParse(request.body ?? {});
   await prisma.$transaction([
     prisma.refreshToken.updateMany({
       where: { userId: request.userId, revokedAt: null },
@@ -164,21 +305,24 @@ authRouter.post('/logout', requireAuth, async (request, response) => {
   ]);
   if (parsed.success && parsed.data.refreshToken) {
     await prisma.refreshToken.updateMany({
-      where: { userId: request.userId, tokenHash: hashToken(parsed.data.refreshToken) },
+      where: {
+        userId: request.userId,
+        tokenHash: hashToken(parsed.data.refreshToken),
+      },
       data: { revokedAt: new Date() },
     });
   }
-  return response.json({ success: true, message: 'Signed out.' });
+  return response.json({ success: true, message: "Signed out." });
 });
 
-authRouter.post('/forgot-password', async (request, response) => {
+authRouter.post("/forgot-password", async (request, response) => {
   const { email } = resetRequestSchema.parse(request.body);
   const user = await prisma.user.findFirst({
     where: { email, isActive: true, deletedAt: null },
     select: { id: true, email: true },
   });
   if (user) {
-    const rawToken = randomBytes(32).toString('base64url');
+    const rawToken = randomBytes(32).toString("base64url");
     await prisma.$transaction(async (transaction) => {
       await transaction.passwordResetToken.updateMany({
         where: { userId: user.id, usedAt: null },
@@ -196,23 +340,37 @@ authRouter.post('/forgot-password', async (request, response) => {
       const sent = await sendPasswordResetEmail(user.email, rawToken);
       if (!sent) {
         await prisma.passwordResetToken.updateMany({
-          where: { userId: user.id, tokenHash: tokenDigest(rawToken), usedAt: null },
+          where: {
+            userId: user.id,
+            tokenHash: tokenDigest(rawToken),
+            usedAt: null,
+          },
           data: { usedAt: new Date() },
         });
-        logger.warn({ userId: user.id }, 'Password reset requested but SMTP is not configured');
+        logger.warn(
+          { userId: user.id },
+          "Password reset requested but SMTP is not configured",
+        );
       }
     } catch (error) {
       await prisma.passwordResetToken.updateMany({
-        where: { userId: user.id, tokenHash: tokenDigest(rawToken), usedAt: null },
+        where: {
+          userId: user.id,
+          tokenHash: tokenDigest(rawToken),
+          usedAt: null,
+        },
         data: { usedAt: new Date() },
       });
-      logger.error({ err: error, userId: user.id }, 'Password reset email delivery failed');
+      logger.error(
+        { err: error, userId: user.id },
+        "Password reset email delivery failed",
+      );
     }
   }
   return response.json({ success: true, message: genericResetMessage });
 });
 
-authRouter.post('/reset-password', async (request, response) => {
+authRouter.post("/reset-password", async (request, response) => {
   const { token, password } = resetSchema.parse(request.body);
   const passwordHash = await bcrypt.hash(password, 12);
   const tokenHash = tokenDigest(token);
@@ -221,14 +379,22 @@ authRouter.post('/reset-password', async (request, response) => {
       where: { tokenHash },
     });
     if (!saved || saved.usedAt || saved.expiresAt <= new Date()) {
-      throw new HttpError(400, 'INVALID_RESET_TOKEN', 'This password reset link is invalid or expired.');
+      throw new HttpError(
+        400,
+        "INVALID_RESET_TOKEN",
+        "This password reset link is invalid or expired.",
+      );
     }
     const updated = await transaction.passwordResetToken.updateMany({
       where: { id: saved.id, usedAt: null, expiresAt: { gt: new Date() } },
       data: { usedAt: new Date() },
     });
     if (updated.count !== 1) {
-      throw new HttpError(400, 'INVALID_RESET_TOKEN', 'This password reset link is invalid or expired.');
+      throw new HttpError(
+        400,
+        "INVALID_RESET_TOKEN",
+        "This password reset link is invalid or expired.",
+      );
     }
     await transaction.user.update({
       where: { id: saved.userId },
@@ -239,14 +405,25 @@ authRouter.post('/reset-password', async (request, response) => {
       data: { revokedAt: new Date() },
     });
   });
-  return response.json({ success: true, message: 'Password updated. Please sign in again.' });
+  return response.json({
+    success: true,
+    message: "Password updated. Please sign in again.",
+  });
 });
 
-authRouter.post('/change-password', requireAuth, async (request, response) => {
-  const { currentPassword, newPassword } = changePasswordSchema.parse(request.body);
-  const user = await prisma.user.findUniqueOrThrow({ where: { id: request.userId } });
-  if (!await bcrypt.compare(currentPassword, user.passwordHash)) {
-    throw new HttpError(400, 'CURRENT_PASSWORD_INCORRECT', 'Current password is incorrect.');
+authRouter.post("/change-password", requireAuth, async (request, response) => {
+  const { currentPassword, newPassword } = changePasswordSchema.parse(
+    request.body,
+  );
+  const user = await prisma.user.findUniqueOrThrow({
+    where: { id: request.userId },
+  });
+  if (!(await bcrypt.compare(currentPassword, user.passwordHash))) {
+    throw new HttpError(
+      400,
+      "CURRENT_PASSWORD_INCORRECT",
+      "Current password is incorrect.",
+    );
   }
   const passwordHash = await bcrypt.hash(newPassword, 12);
   await prisma.$transaction([
@@ -259,18 +436,35 @@ authRouter.post('/change-password', requireAuth, async (request, response) => {
       data: { revokedAt: new Date() },
     }),
   ]);
-  return response.json({ success: true, message: 'Password changed. Please sign in again.' });
+  return response.json({
+    success: true,
+    message: "Password changed. Please sign in again.",
+  });
 });
 
-authRouter.get('/me', requireAuth, async (request, response) => {
+authRouter.get("/me", requireAuth, async (request, response) => {
   const user = await prisma.user.findUnique({
     where: { id: request.userId },
     select: {
-      id: true, name: true, email: true, role: true, studentId: true,
-      collegeName: true, department: true, course: true, year: true,
-      campusId: true, phone: true, profileImageUrl: true,
+      id: true,
+      name: true,
+      email: true,
+      role: true,
+      studentId: true,
+      collegeName: true,
+      department: true,
+      course: true,
+      year: true,
+      campusId: true,
+      phone: true,
+      profileImageUrl: true,
     },
   });
-  if (!user) throw new HttpError(401, 'USER_NOT_FOUND', 'This account is no longer available.');
+  if (!user)
+    throw new HttpError(
+      401,
+      "USER_NOT_FOUND",
+      "This account is no longer available.",
+    );
   return response.json({ success: true, user: publicUser(user) });
 });

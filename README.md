@@ -55,16 +55,19 @@ flutter pub get
 flutter run
 ```
 
-The default API address is `http://localhost:3000/api/v1`. Android emulators
-must use the host-machine alias:
+The app defaults to the test API at
+`https://campusbite-api-wlmj.onrender.com/api/v1`. To use a local API, start the
+backend and override `API_BASE_URL`. Android emulators must use the host-machine
+alias:
 
 ```sh
 flutter run --dart-define=API_BASE_URL=http://10.0.2.2:3000/api/v1
 ```
 
-A physical phone must use the computer's LAN IP and share its network; a
-Play-Store build must use a public HTTPS API URL. Configure `CORS_ORIGINS` for
-web clients.
+For a physical phone connected over USB, forward the local API port with
+`adb reverse tcp:3000 tcp:3000` and use
+`--dart-define=API_BASE_URL=http://localhost:3000/api/v1`. A Play-Store build
+must use a public HTTPS API URL. Configure `CORS_ORIGINS` for web clients.
 
 ## Backend capabilities
 

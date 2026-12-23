@@ -111,6 +111,12 @@ export const openApiDocument = {
         { $ref: "#/components/schemas/Register" },
       ),
     },
+    "/auth/bootstrap-owner": {
+      post: operation(
+        ["Auth"],
+        "Create the first SUPER_ADMIN owner when no owner exists. Requires the private x-owner-bootstrap-key server secret and is permanently blocked after first owner creation.",
+      ),
+    },
     "/auth/login": {
       post: operation(
         ["Auth"],
@@ -296,6 +302,51 @@ export const openApiDocument = {
     "/staff/orders": {
       get: secured(["Staff"], "List orders for assigned canteens."),
     },
+    "/staff/menu": {
+      get: {
+        ...secured(["Staff"], "List menu items for an assigned canteen."),
+        parameters: [
+          {
+            name: "canteenId",
+            in: "query",
+            required: true,
+            schema: id,
+          },
+          {
+            name: "page",
+            in: "query",
+            schema: { type: "integer", minimum: 1, default: 1 },
+          },
+          {
+            name: "limit",
+            in: "query",
+            schema: { type: "integer", minimum: 1, maximum: 100, default: 100 },
+          },
+        ],
+      },
+    },
+    "/staff/menu/{itemId}/availability": {
+      patch: {
+        ...secured(
+          ["Staff"],
+          "Update availability for a menu item in an assigned canteen.",
+          {
+            type: "object",
+            required: ["isAvailable"],
+            properties: { isAvailable: { type: "boolean" } },
+            additionalProperties: false,
+          },
+        ),
+        parameters: [
+          {
+            name: "itemId",
+            in: "path",
+            required: true,
+            schema: id,
+          },
+        ],
+      },
+    },
     "/staff/orders/{orderId}/status": {
       patch: secured(
         ["Staff"],
@@ -355,6 +406,16 @@ export const openApiDocument = {
       get: secured(
         ["Admin"],
         "Order status counts and daily, weekly and monthly sales.",
+      ),
+    },
+    "/admin/staff": {
+      get: secured(
+        ["Admin"],
+        "List seller accounts and assigned canteens (SUPER_ADMIN).",
+      ),
+      post: securedOperation(
+        ["Admin"],
+        "Create a canteen seller account and assign it to an active canteen (SUPER_ADMIN).",
       ),
     },
     "/admin/canteens/{canteenId}/staff": {

@@ -44,7 +44,7 @@ class HttpCampusBiteApi implements CampusBiteApi {
 
   static const _baseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://localhost:3000/api/v1',
+    defaultValue: 'https://campusbite-api-wlmj.onrender.com/api/v1',
   );
   static const _storage = FlutterSecureStorage();
   static final _client = http.Client();

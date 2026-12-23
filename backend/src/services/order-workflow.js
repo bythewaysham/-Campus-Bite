@@ -1,9 +1,9 @@
-import { prisma } from '../db.js';
-import { requireCanteenAccess } from '../auth.js';
-import { HttpError } from '../errors.js';
-import { publishOrderUpdate } from '../realtime.js';
-import { serializeOrder } from './orders.js';
-import { queuePushNotification } from './push.js';
+import { prisma } from "../db.js";
+import { requireCanteenAccess } from "../auth.js";
+import { HttpError } from "../errors.js";
+import { publishOrderUpdate } from "../realtime.js";
+import { serializeOrder } from "./orders.js";
+import { queuePushNotification } from "./push.js";
 
 const includeOrder = {
   canteen: { select: { name: true } },
@@ -11,29 +11,44 @@ const includeOrder = {
 };
 
 const transitions = {
-  placed: new Set(['accepted', 'rejected']),
-  pending: new Set(['accepted', 'rejected']),
-  confirmed: new Set(['preparing', 'cancelled']),
-  accepted: new Set(['preparing', 'cancelled', 'rejected']),
-  preparing: new Set(['ready']),
-  ready: new Set(['completed']),
+  placed: new Set(["accepted", "rejected"]),
+  pending: new Set(["accepted", "rejected"]),
+  confirmed: new Set(["preparing", "cancelled"]),
+  accepted: new Set(["preparing", "cancelled", "rejected"]),
+  preparing: new Set(["ready"]),
+  ready: new Set(["completed"]),
   completed: new Set(),
   cancelled: new Set(),
   rejected: new Set(),
 };
 
+export function canTransitionOrder(fromStatus, toStatus) {
+  return transitions[fromStatus]?.has(toStatus) ?? false;
+}
+
 export async function transitionOrder(orderId, actor, nextStatus, note) {
-  if (nextStatus === 'rejected' && !note) {
-    throw new HttpError(400, 'REJECTION_REASON_REQUIRED', 'Provide a reason when rejecting an order.');
+  if (nextStatus === "rejected" && !note) {
+    throw new HttpError(
+      400,
+      "REJECTION_REASON_REQUIRED",
+      "Provide a reason when rejecting an order.",
+    );
   }
   const order = await prisma.campusOrder.findUnique({
     where: { id: orderId },
     include: includeOrder,
   });
-  if (!order) throw new HttpError(404, 'ORDER_NOT_FOUND', 'Order not found.');
-  await requireCanteenAccess({ userId: actor.id, userRole: actor.role }, order.canteenId);
-  if (!transitions[order.status]?.has(nextStatus)) {
-    throw new HttpError(409, 'INVALID_STATUS_TRANSITION', `Cannot move an order from ${order.status} to ${nextStatus}.`);
+  if (!order) throw new HttpError(404, "ORDER_NOT_FOUND", "Order not found.");
+  await requireCanteenAccess(
+    { userId: actor.id, userRole: actor.role },
+    order.canteenId,
+  );
+  if (!canTransitionOrder(order.status, nextStatus)) {
+    throw new HttpError(
+      409,
+      "INVALID_STATUS_TRANSITION",
+      `Cannot move an order from ${order.status} to ${nextStatus}.`,
+    );
   }
 
   const updated = await prisma.$transaction(async (transaction) => {
@@ -41,12 +56,16 @@ export async function transitionOrder(orderId, actor, nextStatus, note) {
       where: { id: order.id, status: order.status },
       data: {
         status: nextStatus,
-        rejectionReason: nextStatus === 'rejected' ? note : undefined,
+        rejectionReason: nextStatus === "rejected" ? note : undefined,
         updatedAt: new Date(),
       },
     });
     if (result.count !== 1) {
-      throw new HttpError(409, 'ORDER_STATUS_CHANGED', 'The order was updated by another staff member. Refresh and retry.');
+      throw new HttpError(
+        409,
+        "ORDER_STATUS_CHANGED",
+        "The order was updated by another staff member. Refresh and retry.",
+      );
     }
     await transaction.orderStatusHistory.create({
       data: {
@@ -63,9 +82,10 @@ export async function transitionOrder(orderId, actor, nextStatus, note) {
         orderId: order.id,
         type: `ORDER_${nextStatus.toUpperCase()}`,
         title: `Order ${nextStatus}`,
-        body: nextStatus === 'rejected'
-          ? `Your order was rejected: ${note}`
-          : `Your order ${order.orderNumber} is now ${nextStatus}.`,
+        body:
+          nextStatus === "rejected"
+            ? `Your order was rejected: ${note}`
+            : `Your order ${order.orderNumber} is now ${nextStatus}.`,
       },
     });
     return transaction.campusOrder.findUnique({
@@ -85,9 +105,10 @@ export async function transitionOrder(orderId, actor, nextStatus, note) {
     orderId: order.id,
     type: `ORDER_${nextStatus.toUpperCase()}`,
     title: `Order ${nextStatus}`,
-    body: nextStatus === 'rejected'
-      ? `Your order was rejected: ${note}`
-      : `Your order ${order.orderNumber} is now ${nextStatus}.`,
+    body:
+      nextStatus === "rejected"
+        ? `Your order was rejected: ${note}`
+        : `Your order ${order.orderNumber} is now ${nextStatus}.`,
   });
   return serializeOrder(updated);
 }
@@ -98,36 +119,57 @@ export async function cancelStudentOrder(userId, orderId, reason) {
       where: { id: orderId, userId },
       include: { ...includeOrder, pickupSlot: true },
     });
-    if (!order) throw new HttpError(404, 'ORDER_NOT_FOUND', 'Order not found.');
-    if (!['placed', 'pending'].includes(order.status)) {
-      throw new HttpError(409, 'ORDER_CANNOT_BE_CANCELLED', 'Orders can only be cancelled before the canteen accepts them.');
+    if (!order) throw new HttpError(404, "ORDER_NOT_FOUND", "Order not found.");
+    if (!["placed", "pending"].includes(order.status)) {
+      throw new HttpError(
+        409,
+        "ORDER_CANNOT_BE_CANCELLED",
+        "Orders can only be cancelled before the canteen accepts them.",
+      );
     }
-    if (order.paymentStatus === 'success') {
-      throw new HttpError(409, 'REFUND_REQUIRED', 'Paid orders require staff assistance to cancel and refund.');
+    if (order.paymentStatus === "success") {
+      throw new HttpError(
+        409,
+        "REFUND_REQUIRED",
+        "Paid orders require staff assistance to cancel and refund.",
+      );
     }
     if (order.pickupAt.getTime() < Date.now() + 5 * 60 * 1000) {
-      throw new HttpError(409, 'CANCELLATION_WINDOW_CLOSED', 'Orders cannot be cancelled within five minutes of pickup.');
+      throw new HttpError(
+        409,
+        "CANCELLATION_WINDOW_CLOSED",
+        "Orders cannot be cancelled within five minutes of pickup.",
+      );
     }
     const changed = await transaction.campusOrder.updateMany({
       where: { id: order.id, userId, status: order.status },
-      data: { status: 'cancelled', cancellationReason: reason, updatedAt: new Date() },
+      data: {
+        status: "cancelled",
+        cancellationReason: reason,
+        updatedAt: new Date(),
+      },
     });
-    if (changed.count !== 1) throw new HttpError(409, 'ORDER_STATUS_CHANGED', 'The order status has changed.');
+    if (changed.count !== 1)
+      throw new HttpError(
+        409,
+        "ORDER_STATUS_CHANGED",
+        "The order status has changed.",
+      );
     await transaction.orderStatusHistory.create({
       data: {
         orderId: order.id,
         changedById: userId,
         fromStatus: order.status,
-        toStatus: 'cancelled',
-        note: reason ?? 'Cancelled by student.',
+        toStatus: "cancelled",
+        note: reason ?? "Cancelled by student.",
       },
     });
     await transaction.notification.create({
       data: {
         userId,
         orderId: order.id,
-        type: 'ORDER_CANCELLED',
-        title: 'Order cancelled',
+        type: "ORDER_CANCELLED",
+        title: "Order cancelled",
         body: `Your order ${order.orderNumber} was cancelled.`,
       },
     });
@@ -145,7 +187,10 @@ export async function cancelStudentOrder(userId, orderId, reason) {
         });
       }
     }
-    return transaction.campusOrder.findUnique({ where: { id: order.id }, include: includeOrder });
+    return transaction.campusOrder.findUnique({
+      where: { id: order.id },
+      include: includeOrder,
+    });
   });
   publishOrderUpdate({
     orderId: result.id,
@@ -157,8 +202,8 @@ export async function cancelStudentOrder(userId, orderId, reason) {
   });
   queuePushNotification(userId, {
     orderId: result.id,
-    type: 'ORDER_CANCELLED',
-    title: 'Order cancelled',
+    type: "ORDER_CANCELLED",
+    title: "Order cancelled",
     body: `Your order ${result.orderNumber} was cancelled.`,
   });
   return serializeOrder(result);

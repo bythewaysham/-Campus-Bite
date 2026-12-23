@@ -5,6 +5,7 @@ const configSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
   JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters"),
+  OWNER_BOOTSTRAP_KEY: z.string().min(32).optional(),
   CORS_ORIGINS: z
     .string()
     .default("http://localhost:3000,http://localhost:5173"),
