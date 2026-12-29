@@ -15,7 +15,7 @@ export async function sendPasswordResetEmail(email, rawToken) {
     auth: { user: config.SMTP_USER, pass: config.SMTP_PASSWORD },
   });
   const resetUrl = new URL(config.APP_RESET_URL);
-  resetUrl.searchParams.set('token', rawToken);
+  resetUrl.hash = `token=${encodeURIComponent(rawToken)}`;
   await transporter.sendMail({
     from: config.MAIL_FROM,
     to: email,

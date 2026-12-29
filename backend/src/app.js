@@ -18,6 +18,7 @@ import { adminRouter } from "./routes/admin.js";
 import { paymentsRouter } from "./routes/payments.js";
 import { notificationsRouter } from "./routes/notifications.js";
 import { openApiDocument } from "./openapi.js";
+import { passwordResetPageHtml } from "./password_reset_page.js";
 
 export const app = express();
 
@@ -67,6 +68,16 @@ app.get("/ready", async (_request, response) => {
 });
 app.get("/openapi.json", (_request, response) =>
   response.json(openApiDocument),
+);
+app.get("/reset-password", (_request, response) =>
+  response
+    .type("html")
+    .set({
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+      "X-Robots-Tag": "noindex, nofollow",
+    })
+    .send(passwordResetPageHtml),
 );
 app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(openApiDocument));
 
