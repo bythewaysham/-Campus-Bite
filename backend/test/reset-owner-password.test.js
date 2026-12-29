@@ -1,8 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  resetOwnerPassword,
-  resetOwnerPasswordFromEnvironment,
-} from "../src/owner_password_reset.js";
+import { resetOwnerPassword } from "../src/owner_password_reset.js";
 
 function createTransaction(user) {
   return {
@@ -104,44 +101,5 @@ describe("owner password reset utility", () => {
       }),
     ).rejects.toThrow("The owner account is inactive.");
     expect(transaction.user.updateMany).not.toHaveBeenCalled();
-  });
-
-  it("skips a configured reset after its request ID has been recorded", async () => {
-    const transaction = createTransaction(null);
-    transaction.systemSetting.findUnique.mockResolvedValue({
-      key: "owner-password-reset:reset-request-1234",
-    });
-    const db = {
-      $transaction: vi.fn((callback) => callback(transaction)),
-    };
-
-    const result = await resetOwnerPasswordFromEnvironment({
-      db,
-      env: {
-        OWNER_PASSWORD_RESET_EMAIL: "owner@example.test",
-        OWNER_PASSWORD_RESET_PASSWORD: "new-secure-password",
-        OWNER_PASSWORD_RESET_ID: "reset-request-1234",
-      },
-    });
-
-    expect(result).toBe("already_applied");
-    expect(transaction.user.findFirst).not.toHaveBeenCalled();
-  });
-
-  it("does nothing when no reset environment variables are set", async () => {
-    const db = { $transaction: vi.fn() };
-    await expect(
-      resetOwnerPasswordFromEnvironment({ db, env: {} }),
-    ).resolves.toBe("not_configured");
-    expect(db.$transaction).not.toHaveBeenCalled();
-  });
-
-  it("rejects incomplete reset environment configuration", async () => {
-    await expect(
-      resetOwnerPasswordFromEnvironment({
-        db: { $transaction: vi.fn() },
-        env: { OWNER_PASSWORD_RESET_EMAIL: "owner@example.test" },
-      }),
-    ).rejects.toThrow("Set all three OWNER_PASSWORD_RESET_* variables");
   });
 });

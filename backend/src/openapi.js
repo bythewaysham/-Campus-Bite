@@ -111,12 +111,6 @@ export const openApiDocument = {
         { $ref: "#/components/schemas/Register" },
       ),
     },
-    "/auth/bootstrap-owner": {
-      post: operation(
-        ["Auth"],
-        "Create the first SUPER_ADMIN owner when no owner exists. Requires the private x-owner-bootstrap-key server secret and is permanently blocked after first owner creation.",
-      ),
-    },
     "/auth/login": {
       post: operation(
         ["Auth"],

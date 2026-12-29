@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
@@ -7,7 +7,6 @@ import { createTokenPair, hashToken, requireAuth } from "../auth.js";
 import { HttpError } from "../errors.js";
 import { sendPasswordResetEmail } from "../services/mail.js";
 import { logger } from "../logger.js";
-import { config } from "../config.js";
 
 export const authRouter = Router();
 
@@ -42,12 +41,6 @@ const resetSchema = z.object({
 const changePasswordSchema = z.object({
   currentPassword: passwordSchema,
   newPassword: passwordSchema,
-});
-const ownerSetupSchema = z.object({
-  name: z.string().trim().min(1).max(80),
-  email: emailSchema,
-  password: passwordSchema,
-  campusSlug: z.string().trim().min(1).max(100).default("main-campus"),
 });
 
 const publicUser = (user) => ({
@@ -117,95 +110,6 @@ authRouter.post("/register", async (request, response) => {
         409,
         "EMAIL_OR_STUDENT_ID_IN_USE",
         "An account with these details already exists.",
-      );
-    }
-    throw error;
-  }
-});
-
-authRouter.post("/bootstrap-owner", async (request, response) => {
-  if (!config.OWNER_BOOTSTRAP_KEY) {
-    throw new HttpError(
-      503,
-      "OWNER_BOOTSTRAP_DISABLED",
-      "First-owner setup is disabled. Configure the private server setup key.",
-    );
-  }
-  const providedKey = Buffer.from(request.get("x-owner-bootstrap-key") ?? "");
-  const configuredKey = Buffer.from(config.OWNER_BOOTSTRAP_KEY);
-  if (
-    providedKey.length !== configuredKey.length ||
-    !timingSafeEqual(providedKey, configuredKey)
-  ) {
-    throw new HttpError(
-      403,
-      "INVALID_OWNER_BOOTSTRAP_KEY",
-      "The private owner setup key is invalid.",
-    );
-  }
-  const input = ownerSetupSchema.parse(request.body);
-  const passwordHash = await bcrypt.hash(input.password, 12);
-  try {
-    const result = await prisma.$transaction(async (transaction) => {
-      await transaction.$queryRaw`SELECT TRUE AS locked FROM (SELECT pg_advisory_xact_lock(726105411)) AS owner_bootstrap_lock`;
-      const ownerCount = await transaction.user.count({
-        where: { role: "SUPER_ADMIN", deletedAt: null },
-      });
-      if (ownerCount > 0) {
-        throw new HttpError(
-          409,
-          "OWNER_ALREADY_EXISTS",
-          "An owner account already exists. Use the Owner/Admin sign-in page.",
-        );
-      }
-      const existingUser = await transaction.user.findFirst({
-        where: { email: input.email },
-        select: { id: true },
-      });
-      if (existingUser) {
-        throw new HttpError(
-          409,
-          "EMAIL_IN_USE",
-          "An account with this email already exists.",
-        );
-      }
-      const campus = await transaction.campus.findUnique({
-        where: { slug: input.campusSlug },
-        select: { id: true },
-      });
-      if (!campus) {
-        throw new HttpError(
-          400,
-          "CAMPUS_NOT_FOUND",
-          "The CampusBite campus is not initialized.",
-        );
-      }
-      const user = await transaction.user.create({
-        data: {
-          name: input.name,
-          email: input.email,
-          campusId: campus.id,
-          passwordHash,
-          role: "SUPER_ADMIN",
-        },
-      });
-      const tokens = await createTokenPair(user, transaction);
-      return { user, tokens };
-    });
-    return response.status(201).json({
-      success: true,
-      message: "Owner account created.",
-      user: publicUser(result.user),
-      token: result.tokens.accessToken,
-      refreshToken: result.tokens.refreshToken,
-      expiresAt: result.tokens.expiresAt,
-    });
-  } catch (error) {
-    if (error?.code === "P2002" || error?.code === "23505") {
-      throw new HttpError(
-        409,
-        "EMAIL_IN_USE",
-        "An account with this email already exists.",
       );
     }
     throw error;

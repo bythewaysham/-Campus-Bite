@@ -64,26 +64,23 @@ this local backend.
 
 ## First owner account
 
-The first-owner API is locked unless `OWNER_BOOTSTRAP_KEY` is configured on the
-backend. Set a private random value of at least 32 characters in the backend's
-ignored `.env`, restart the API, then enter that key in the app's one-time
-**Owner setup** form. Do not put this key in source control or share it with
-sellers. Remove it from the server environment and restart the API after the
-first owner is created. The API also permanently blocks setup once an owner
-exists. Seller accounts are created later from the authenticated owner console.
+Owner accounts are never created through a public API endpoint. To create or
+reset the matching owner, set `OWNER_ACCOUNT_SETUP_NAME`,
+`OWNER_ACCOUNT_SETUP_EMAIL`, `OWNER_ACCOUNT_SETUP_PASSWORD`, and a unique
+`OWNER_ACCOUNT_SETUP_ID` (8-64 characters) in the private service environment,
+then restart the API. Startup ensures `main-campus` exists, creates a
+`SUPER_ADMIN` only when no owner exists, or resets the password of the matching
+active owner; it refuses duplicate owners and email collisions. Remove the
+setup variables after logs report `created` or `reset`. Seller accounts are
+created later from the authenticated owner console.
 
 Alternatively, create the initial owner from the private backend environment
 with `npm run bootstrap:owner`; this command uses the `BOOTSTRAP_OWNER_*`
 variables and does not expose a public setup route.
 
-To reset an existing active owner's password when email recovery is unavailable,
-run `node scripts/reset-owner-password.js` in the backend's interactive Render
-Shell. On plans without Shell, set `OWNER_PASSWORD_RESET_EMAIL`,
-`OWNER_PASSWORD_RESET_PASSWORD`, and a unique `OWNER_PASSWORD_RESET_ID` (8-64
-letters, numbers, dots, underscores or hyphens) in the service environment and
-deploy. Startup applies that request once and records its ID in the database;
-remove all three variables after a successful reset. Both methods only update
-an existing active `SUPER_ADMIN` account and invalidate its active sessions.
+On an interactive backend shell, `node scripts/reset-owner-password.js`
+prompts for an existing active owner's email and a new password without
+echoing the password.
 
 ## Checks
 

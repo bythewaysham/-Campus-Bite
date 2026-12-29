@@ -3,7 +3,7 @@ import { app } from './app.js';
 import { config } from './config.js';
 import { prisma } from './db.js';
 import {
-  resetOwnerPasswordFromEnvironment,
+  setupOwnerAccountFromEnvironment,
   ResetOwnerError,
 } from './owner_password_reset.js';
 import { attachRealtime } from './realtime.js';
@@ -13,12 +13,12 @@ try {
   await prisma.$connect();
   await prisma.$queryRaw`SELECT 1`;
   try {
-    const resetResult = await resetOwnerPasswordFromEnvironment({
+    const setupResult = await setupOwnerAccountFromEnvironment({
       db: prisma,
       env: process.env,
     });
-    if (resetResult !== 'not_configured') {
-      logger.info({ result: resetResult }, 'Configured owner password reset');
+    if (setupResult !== 'not_configured') {
+      logger.info({ result: setupResult }, 'Configured owner account setup');
     }
   } catch (error) {
     logger.error(
@@ -28,7 +28,7 @@ try {
             ? error.message
             : 'Backend/database error',
       },
-      'Configured owner password reset failed',
+      'Configured owner account setup failed',
     );
   }
   const server = createServer(app);
