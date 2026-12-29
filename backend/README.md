@@ -78,8 +78,12 @@ variables and does not expose a public setup route.
 
 To reset an existing active owner's password when email recovery is unavailable,
 run `node scripts/reset-owner-password.js` in the backend's interactive Render
-Shell. It only updates an existing `SUPER_ADMIN` account and asks for the new
-password twice without echoing it.
+Shell. On plans without Shell, set `OWNER_PASSWORD_RESET_EMAIL`,
+`OWNER_PASSWORD_RESET_PASSWORD`, and a unique `OWNER_PASSWORD_RESET_ID` (8-64
+letters, numbers, dots, underscores or hyphens) in the service environment and
+deploy. Startup applies that request once and records its ID in the database;
+remove all three variables after a successful reset. Both methods only update
+an existing active `SUPER_ADMIN` account and invalidate its active sessions.
 
 ## Checks
 

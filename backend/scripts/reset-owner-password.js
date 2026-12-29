@@ -1,73 +1,11 @@
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { pathToFileURL } from "node:url";
-import bcrypt from "bcryptjs";
-import { z } from "zod";
 import { prisma } from "../src/db.js";
-
-const emailSchema = z
-  .string()
-  .trim()
-  .email()
-  .max(254)
-  .transform((value) => value.toLowerCase());
-const passwordSchema = z.string().min(8).max(72);
-
-class ResetOwnerError extends Error {}
-
-export async function resetOwnerPassword({ db, email, password }) {
-  const parsedEmail = emailSchema.safeParse(email);
-  const parsedPassword = passwordSchema.safeParse(password);
-  if (!parsedEmail.success || !parsedPassword.success) {
-    throw new ResetOwnerError(
-      "Enter a valid owner email and a password between 8 and 72 characters.",
-    );
-  }
-
-  const user = await db.user.findFirst({
-    where: {
-      email: parsedEmail.data,
-      role: "SUPER_ADMIN",
-      deletedAt: null,
-    },
-    select: { id: true, isActive: true },
-  });
-  if (!user) throw new ResetOwnerError("No owner account matches that email.");
-  if (!user.isActive) {
-    throw new ResetOwnerError(
-      "The owner account is inactive. Ask an administrator to reactivate it.",
-    );
-  }
-
-  const passwordHash = await bcrypt.hash(parsedPassword.data, 12);
-  await db.$transaction(async (transaction) => {
-    const updated = await transaction.user.updateMany({
-      where: {
-        id: user.id,
-        role: "SUPER_ADMIN",
-        isActive: true,
-        deletedAt: null,
-      },
-      data: {
-        passwordHash,
-        tokenVersion: { increment: 1 },
-      },
-    });
-    if (updated.count !== 1) {
-      throw new ResetOwnerError(
-        "The owner account changed during reset. Run the command again.",
-      );
-    }
-    await transaction.refreshToken.updateMany({
-      where: { userId: user.id, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
-    await transaction.passwordResetToken.updateMany({
-      where: { userId: user.id, usedAt: null },
-      data: { usedAt: new Date() },
-    });
-  });
-}
+import {
+  resetOwnerPassword,
+  ResetOwnerError,
+} from "../src/owner_password_reset.js";
 
 function readHidden(prompt) {
   return new Promise((resolve, reject) => {

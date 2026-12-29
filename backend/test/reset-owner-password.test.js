@@ -1,32 +1,34 @@
 import { describe, expect, it, vi } from "vitest";
+import {
+  resetOwnerPassword,
+  resetOwnerPasswordFromEnvironment,
+} from "../src/owner_password_reset.js";
 
-process.env.DATABASE_URL ??=
-  "postgresql://test:test@127.0.0.1:1/campusbite_test";
-process.env.JWT_SECRET ??=
-  "test-only-secret-that-is-at-least-thirty-two-characters";
-process.env.NODE_ENV = "test";
-
-vi.mock("../src/db.js", () => ({ prisma: {} }));
-
-const { resetOwnerPassword } =
-  await import("../scripts/reset-owner-password.js");
+function createTransaction(user) {
+  return {
+    $queryRaw: vi.fn(),
+    systemSetting: {
+      findUnique: vi.fn().mockResolvedValue(null),
+      create: vi.fn(),
+    },
+    user: {
+      findFirst: vi.fn().mockResolvedValue(user),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+    },
+    refreshToken: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    passwordResetToken: {
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+    },
+  };
+}
 
 describe("owner password reset utility", () => {
   it("only updates an active SUPER_ADMIN and revokes existing sessions", async () => {
-    const transaction = {
-      user: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
-      refreshToken: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
-      passwordResetToken: {
-        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
-      },
-    };
+    const transaction = createTransaction({
+      id: "owner-1",
+      isActive: true,
+    });
     const db = {
-      user: {
-        findFirst: vi.fn().mockResolvedValue({
-          id: "owner-1",
-          isActive: true,
-        }),
-      },
       $transaction: vi.fn((callback) => callback(transaction)),
     };
 
@@ -34,9 +36,10 @@ describe("owner password reset utility", () => {
       db,
       email: " OWNER@example.test ",
       password: "new-secure-password",
+      requestId: "reset-request-1234",
     });
 
-    expect(db.user.findFirst).toHaveBeenCalledWith({
+    expect(transaction.user.findFirst).toHaveBeenCalledWith({
       where: {
         email: "owner@example.test",
         role: "SUPER_ADMIN",
@@ -60,12 +63,18 @@ describe("owner password reset utility", () => {
     );
     expect(transaction.refreshToken.updateMany).toHaveBeenCalled();
     expect(transaction.passwordResetToken.updateMany).toHaveBeenCalled();
+    expect(transaction.systemSetting.create).toHaveBeenCalledWith({
+      data: {
+        key: "owner-password-reset:reset-request-1234",
+        value: expect.objectContaining({ completedAt: expect.any(String) }),
+      },
+    });
   });
 
   it("refuses to modify an account that is not an active owner", async () => {
+    const transaction = createTransaction(null);
     const db = {
-      user: { findFirst: vi.fn().mockResolvedValue(null) },
-      $transaction: vi.fn(),
+      $transaction: vi.fn((callback) => callback(transaction)),
     };
 
     await expect(
@@ -75,18 +84,16 @@ describe("owner password reset utility", () => {
         password: "new-secure-password",
       }),
     ).rejects.toThrow("No owner account matches that email.");
-    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(transaction.user.updateMany).not.toHaveBeenCalled();
   });
 
   it("does not reactivate an inactive owner during password reset", async () => {
+    const transaction = createTransaction({
+      id: "owner-1",
+      isActive: false,
+    });
     const db = {
-      user: {
-        findFirst: vi.fn().mockResolvedValue({
-          id: "owner-1",
-          isActive: false,
-        }),
-      },
-      $transaction: vi.fn(),
+      $transaction: vi.fn((callback) => callback(transaction)),
     };
 
     await expect(
@@ -96,6 +103,45 @@ describe("owner password reset utility", () => {
         password: "new-secure-password",
       }),
     ).rejects.toThrow("The owner account is inactive.");
+    expect(transaction.user.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("skips a configured reset after its request ID has been recorded", async () => {
+    const transaction = createTransaction(null);
+    transaction.systemSetting.findUnique.mockResolvedValue({
+      key: "owner-password-reset:reset-request-1234",
+    });
+    const db = {
+      $transaction: vi.fn((callback) => callback(transaction)),
+    };
+
+    const result = await resetOwnerPasswordFromEnvironment({
+      db,
+      env: {
+        OWNER_PASSWORD_RESET_EMAIL: "owner@example.test",
+        OWNER_PASSWORD_RESET_PASSWORD: "new-secure-password",
+        OWNER_PASSWORD_RESET_ID: "reset-request-1234",
+      },
+    });
+
+    expect(result).toBe("already_applied");
+    expect(transaction.user.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("does nothing when no reset environment variables are set", async () => {
+    const db = { $transaction: vi.fn() };
+    await expect(
+      resetOwnerPasswordFromEnvironment({ db, env: {} }),
+    ).resolves.toBe("not_configured");
     expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("rejects incomplete reset environment configuration", async () => {
+    await expect(
+      resetOwnerPasswordFromEnvironment({
+        db: { $transaction: vi.fn() },
+        env: { OWNER_PASSWORD_RESET_EMAIL: "owner@example.test" },
+      }),
+    ).rejects.toThrow("Set all three OWNER_PASSWORD_RESET_* variables");
   });
 });
