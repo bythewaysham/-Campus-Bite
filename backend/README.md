@@ -76,6 +76,11 @@ Alternatively, create the initial owner from the private backend environment
 with `npm run bootstrap:owner`; this command uses the `BOOTSTRAP_OWNER_*`
 variables and does not expose a public setup route.
 
+To reset an existing active owner's password when email recovery is unavailable,
+run `node scripts/reset-owner-password.js` in the backend's interactive Render
+Shell. It only updates an existing `SUPER_ADMIN` account and asks for the new
+password twice without echoing it.
+
 ## Checks
 
 ```sh
